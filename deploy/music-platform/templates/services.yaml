@@ -1,0 +1,145 @@
+{{- $g := .Values.global }}
+{{- range $name, $cfg := .Values.services }}
+{{- if $cfg.enabled }}
+{{- $hpa := default $g.autoscaling $cfg.autoscaling }}
+{{- $proxy := default dict $cfg.proxyCPU }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: {{ $name }}
+    {{- include "music-platform.labels" $ | nindent 4 }}
+spec:
+  minReadySeconds: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+        app.kubernetes.io/part-of: music-platform
+        sidecar.istio.io/inject: "true"
+      annotations:
+        prometheus.istio.io/merge-metrics: "false"
+        sidecar.istio.io/nativeSidecar: "true"
+        proxy.istio.io/config: '{"terminationDrainDuration":"10s"}'
+        {{- if $g.demo }}
+        checksum/metrics: {{ include (print $.Template.BasePath "/metrics.yaml") $ | sha256sum }}
+        {{- end }}
+        sidecar.istio.io/proxyCPU: {{ default $g.istio.sidecarRequests.cpu $proxy.request | quote }}
+        sidecar.istio.io/proxyMemory: {{ $g.istio.sidecarRequests.memory | quote }}
+        sidecar.istio.io/proxyCPULimit: {{ default $g.istio.sidecarLimits.cpu $proxy.limit | quote }}
+        sidecar.istio.io/proxyMemoryLimit: {{ $g.istio.sidecarLimits.memory | quote }}
+    spec:
+      terminationGracePeriodSeconds: 90
+      {{- if $g.zoneSpread }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $name }}
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $name }}
+      {{- end }}
+      containers:
+        - name: app
+          {{- if $g.demo }}
+          image: {{ $g.demoImage | quote }}
+          {{- else }}
+          image: "{{ $g.imageRegistry }}/{{ $name }}:{{ $.Chart.AppVersion }}"
+          env:
+            - { name: SHUTDOWN_TIMEOUT_SECONDS, value: "60" }
+          {{- end }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: http, containerPort: {{ ternary 80 8080 $g.demo }} }
+            - { name: http-metrics, containerPort: {{ $g.metricsPort }} }
+          {{- if $g.demo }}
+          volumeMounts:
+            - name: metrics
+              mountPath: /etc/nginx/conf.d/metrics.conf
+              subPath: metrics.conf
+              readOnly: true
+          {{- end }}
+          resources:
+            {{- default $g.resources $cfg.resources | toYaml | nindent 12 }}
+          lifecycle:
+            preStop:
+              sleep: { seconds: 5 }
+          startupProbe:
+            httpGet: { path: {{ ternary "/" "/livez" $g.demo }}, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: { path: {{ ternary "/" "/readyz" $g.demo }}, port: http }
+            periodSeconds: 2
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: { path: {{ ternary "/" "/livez" $g.demo }}, port: http }
+            periodSeconds: 10
+      {{- if $g.demo }}
+      volumes:
+        - name: metrics
+          configMap:
+            name: music-nginx-metrics
+      {{- end }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $name }}
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: {{ $name }} }
+  minReplicas: {{ $hpa.minReplicas }}
+  maxReplicas: {{ $hpa.maxReplicas }}
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+  metrics:
+    - type: ContainerResource
+      containerResource:
+        name: cpu
+        container: app
+        target:
+          type: Utilization
+          averageUtilization: {{ $g.autoscaling.targetCPU }}
+{{- if $g.pdb }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: {{ $name }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: {{ $name }}
+  ports:
+    - { name: http, port: {{ $cfg.port }}, targetPort: http }
+{{- end }}
+{{- end }}

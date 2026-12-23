@@ -1,0 +1,70 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: music-listening
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: music.listening.slo
+      interval: 30m
+      rules:
+        - record: music_listening:availability_bad:ratio30d
+          expr: |
+            1 -
+            (sum(rate(istio_requests_total{job="music-ingress", reporter="source", scenario="submitListeningBatch", response_code="202"}[30d])) or vector(0))
+            /
+            (sum(rate(istio_requests_total{job="music-ingress", reporter="source", scenario="submitListeningBatch", response_code!~"400|401|403|413|422"}[30d])) > 0)
+        - record: music_listening:latency_bad:ratio30d
+          expr: |
+            1 -
+            (sum(rate(istio_request_duration_milliseconds_bucket{job="music-ingress", reporter="source", scenario="submitListeningBatch", response_code="202", le=~"100|100[.]0"}[30d])) or vector(0))
+            /
+            (sum(rate(istio_request_duration_milliseconds_bucket{job="music-ingress", reporter="source", scenario="submitListeningBatch", response_code!~"400|401|403|413|422", le="+Inf"}[30d])) > 0)
+    - name: music.listening.burn
+      interval: 1m
+      rules:
+        - record: music_listening:availability_bad:ratio1h
+          expr: |
+            1 -
+            (sum(rate(istio_requests_total{job="music-ingress", reporter="source", scenario="submitListeningBatch", response_code="202"}[1h])) or vector(0))
+            /
+            (sum(rate(istio_requests_total{job="music-ingress", reporter="source", scenario="submitListeningBatch", response_code!~"400|401|403|413|422"}[1h])) > 0)
+        - record: music_listening:availability_bad:ratio5m
+          expr: |
+            1 -
+            (sum(rate(istio_requests_total{job="music-ingress", reporter="source", scenario="submitListeningBatch", response_code="202"}[5m])) or vector(0))
+            /
+            (sum(rate(istio_requests_total{job="music-ingress", reporter="source", scenario="submitListeningBatch", response_code!~"400|401|403|413|422"}[5m])) > 0)
+        - record: music_listening:latency_bad:ratio1h
+          expr: |
+            1 -
+            (sum(rate(istio_request_duration_milliseconds_bucket{job="music-ingress", reporter="source", scenario="submitListeningBatch", response_code="202", le=~"100|100[.]0"}[1h])) or vector(0))
+            /
+            (sum(rate(istio_request_duration_milliseconds_bucket{job="music-ingress", reporter="source", scenario="submitListeningBatch", response_code!~"400|401|403|413|422", le="+Inf"}[1h])) > 0)
+        - record: music_listening:latency_bad:ratio5m
+          expr: |
+            1 -
+            (sum(rate(istio_request_duration_milliseconds_bucket{job="music-ingress", reporter="source", scenario="submitListeningBatch", response_code="202", le=~"100|100[.]0"}[5m])) or vector(0))
+            /
+            (sum(rate(istio_request_duration_milliseconds_bucket{job="music-ingress", reporter="source", scenario="submitListeningBatch", response_code!~"400|401|403|413|422", le="+Inf"}[5m])) > 0)
+        - alert: ListeningBatchAvailabilityFastBurn
+          expr: |
+            music_listening:availability_bad:ratio1h > 14.4 * 0.0005
+            and
+            music_listening:availability_bad:ratio5m > 14.4 * 0.0005
+          labels:
+            severity: page
+          annotations:
+            summary: "С4 · Приём пачек прослушиваний, падение доступности"
+            description: "За 1 ч и 5 мин более 0,72% запросов submitListeningBatch остались без HTTP 202. Проверьте ошибки шлюза и event-ingest."
+        - alert: ListeningBatchLatencyFastBurn
+          expr: |
+            music_listening:latency_bad:ratio1h > 14.4 * 0.01
+            and
+            music_listening:latency_bad:ratio5m > 14.4 * 0.01
+          labels:
+            severity: page
+          annotations:
+            summary: "С4 · Приём пачек прослушиваний, превышение задержки"
+            description: "За 1 ч и 5 мин более 14,4% запросов submitListeningBatch не получили HTTP 202 за 100 мс. Проверьте время подтверждения Kafka."

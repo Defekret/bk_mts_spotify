@@ -1,0 +1,91 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: music-prod
+  namespace: argocd
+spec:
+  sourceRepos:
+    - https://github.com/Defekret/bk_mts_spotify.git
+  destinations:
+    - server: https://mts-spotify-prod.example.org:6443
+      namespace: music-prod
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - { group: policy, kind: PodDisruptionBudget }
+    - { group: "", kind: Service }
+    - { group: apps, kind: Deployment }
+    - { group: autoscaling, kind: HorizontalPodAutoscaler }
+    - { group: networking.istio.io, kind: Gateway }
+    - { group: networking.istio.io, kind: VirtualService }
+    - { group: networking.istio.io, kind: DestinationRule }
+    - { group: security.istio.io, kind: PeerAuthentication }
+    - { group: monitoring.coreos.com, kind: PrometheusRule }
+    - { group: monitoring.coreos.com, kind: PodMonitor }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: music-prod
+  namespace: argocd
+spec:
+  project: music-prod
+  destination:
+    server: https://mts-spotify-prod.example.org:6443
+    namespace: music-prod
+  sources:
+    - repoURL: https://github.com/Defekret/bk_mts_spotify.git
+      targetRevision: music-v1.0.0
+      path: deploy/music-platform
+      helm:
+        releaseName: music-platform
+        valueFiles: [values-prod.yaml]
+    - repoURL: https://github.com/Defekret/bk_mts_spotify.git
+      targetRevision: music-v1.0.0
+      path: monitoring/scrape
+      directory: { recurse: false }
+    - repoURL: https://github.com/Defekret/bk_mts_spotify.git
+      targetRevision: music-v1.0.0
+      path: monitoring/rules
+      directory: { recurse: false }
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jsonPointers: [/spec/replicas]
+  syncPolicy:
+    syncOptions:
+      - RespectIgnoreDifferences=true
+      - FailOnSharedResource=true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: music-ingress-prod
+  namespace: argocd
+spec:
+  sourceRepos:
+    - https://github.com/Defekret/bk_mts_spotify.git
+  destinations:
+    - server: https://mts-spotify-prod.example.org:6443
+      namespace: istio-system
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - { group: telemetry.istio.io, kind: Telemetry }
+    - { group: monitoring.coreos.com, kind: PodMonitor }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: music-ingress-prod
+  namespace: argocd
+spec:
+  project: music-ingress-prod
+  destination:
+    server: https://mts-spotify-prod.example.org:6443
+    namespace: istio-system
+  source:
+    repoURL: https://github.com/Defekret/bk_mts_spotify.git
+    targetRevision: music-v1.0.0
+    path: monitoring/scrape/ingress
+  syncPolicy:
+    syncOptions:
+      - FailOnSharedResource=true

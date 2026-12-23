@@ -1,0 +1,60 @@
+﻿environment: prod
+global:
+  demo: false
+  zoneSpread: true
+  pdb: true
+  istio:
+    sidecarRequests: { cpu: 100m, memory: 128Mi }
+    sidecarLimits: { cpu: 500m, memory: 512Mi }
+services:
+  gateway:
+    autoscaling: { minReplicas: 33, maxReplicas: 45 }
+    proxyCPU: { request: "2", limit: "4" }
+    resources:
+      requests: { cpu: "2", memory: 1024Mi }
+      limits: { cpu: "4", memory: 1536Mi }
+  playback:
+    autoscaling: { minReplicas: 21, maxReplicas: 30 }
+    proxyCPU: { request: 750m, limit: 1500m }
+    resources:
+      requests: { cpu: "2", memory: 1024Mi }
+      limits: { cpu: "4", memory: 1536Mi }
+  discovery:
+    autoscaling: { minReplicas: 15, maxReplicas: 21 }
+    proxyCPU: { request: 750m, limit: 1500m }
+    resources:
+      requests: { cpu: "2", memory: 1536Mi }
+      limits: { cpu: "4", memory: 2304Mi }
+  library:
+    autoscaling: { minReplicas: 15, maxReplicas: 21 }
+    proxyCPU: { request: 750m, limit: 1500m }
+    resources:
+      requests: { cpu: "2", memory: 1024Mi }
+      limits: { cpu: "4", memory: 1536Mi }
+  event-ingest:
+    autoscaling: { minReplicas: 9, maxReplicas: 12 }
+    proxyCPU: { request: 750m, limit: 1500m }
+    resources:
+      requests: { cpu: "1", memory: 512Mi }
+      limits: { cpu: "2", memory: 768Mi }
+  analytics-worker:
+    autoscaling: { minReplicas: 12, maxReplicas: 18 }
+    resources:
+      requests: { cpu: "2", memory: 2048Mi }
+      limits: { cpu: "4", memory: 3072Mi }
+  stats:
+    autoscaling: { minReplicas: 3, maxReplicas: 6 }
+    resources:
+      requests: { cpu: 500m, memory: 512Mi }
+      limits: { cpu: "1", memory: 768Mi }
+  release-ingest:
+    autoscaling: { minReplicas: 3, maxReplicas: 6 }
+    resources:
+      requests: { cpu: 500m, memory: 512Mi }
+      limits: { cpu: "1", memory: 768Mi }
+  media-worker:
+    autoscaling: { minReplicas: 24, maxReplicas: 33 }
+    resources:
+      requests: { cpu: "4", memory: 4096Mi }
+      limits: { cpu: "8", memory: 6144Mi }
+

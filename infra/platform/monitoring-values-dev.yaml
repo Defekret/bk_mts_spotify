@@ -1,0 +1,48 @@
+crds:
+  enabled: true
+grafana:
+  enabled: false
+nodeExporter:
+  enabled: false
+kubeStateMetrics:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+prometheusOperator:
+  enabled: true
+  resources:
+    requests: { cpu: 75m, memory: 128Mi }
+  prometheusConfigReloader:
+    resources:
+      requests: { cpu: 10m, memory: 32Mi }
+alertmanager:
+  enabled: true
+  alertmanagerSpec:
+    replicas: 1
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+prometheus:
+  enabled: true
+  prometheusSpec:
+    replicas: 1
+    resources:
+      requests: { cpu: 350m, memory: 768Mi }
+    retention: 24h
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: music-gp3
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests:
+              storage: 10Gi
+    podMonitorSelector:
+      matchLabels: { release: kube-prometheus-stack }
+    podMonitorNamespaceSelector: {}
+    ruleSelector:
+      matchLabels: { release: kube-prometheus-stack }
+    ruleNamespaceSelector: {}

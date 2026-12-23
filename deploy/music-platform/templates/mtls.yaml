@@ -1,0 +1,18 @@
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+spec:
+  mtls: { mode: STRICT }
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: music-metrics
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/part-of: music-platform
+  mtls: { mode: STRICT }
+  portLevelMtls:
+    "{{ .Values.global.metricsPort }}": { mode: DISABLE }

@@ -1,0 +1,17 @@
+labels:
+  istio: ingress
+autoscaling:
+  enabled: false
+replicaCount: 1
+resources:
+  requests: { cpu: 250m, memory: 256Mi }
+service:
+  type: LoadBalancer
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-type: nlb
+    service.beta.kubernetes.io/aws-load-balancer-cross-zone-load-balancing-enabled: "true"
+  ports:
+    - { name: http2, port: 80, targetPort: 80 }
+podAnnotations:
+  prometheus.io/scrape: "false"
+  prometheus.istio.io/merge-metrics: "false"

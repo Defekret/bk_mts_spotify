@@ -1,0 +1,10 @@
+﻿environment: dev
+global:
+  demo: true
+  autoscaling: { minReplicas: 1, maxReplicas: 1 }
+services:
+  media-worker:
+    resources:
+      requests: { cpu: 500m, memory: 512Mi }
+      limits: { cpu: "1", memory: 768Mi }
+

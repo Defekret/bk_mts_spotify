@@ -1,0 +1,81 @@
+rule_files:
+  - music-listening.rules.yaml
+evaluation_interval: 1m
+tests:
+  - interval: 15s
+    input_series:
+      - series: 'istio_requests_total{job="music-ingress", reporter="source", scenario="submitListeningBatch", response_code="202"}'
+        values: &accepted '0+105x240 25320+120x259 56518+118x19'
+      - series: 'istio_requests_total{job="music-ingress", reporter="source", scenario="submitListeningBatch", response_code="503"}'
+        values: &failed '0+15x240 3600+0x259 3602+2x19'
+      - series: 'istio_request_duration_milliseconds_bucket{job="music-ingress", reporter="source", scenario="submitListeningBatch", response_code="202", le="+Inf"}'
+        values: *accepted
+      - series: 'istio_request_duration_milliseconds_bucket{job="music-ingress", reporter="source", scenario="submitListeningBatch", response_code="503", le="+Inf"}'
+        values: *failed
+      - series: 'istio_request_duration_milliseconds_bucket{job="music-ingress", reporter="source", scenario="submitListeningBatch", response_code="202", le="100.0"}'
+        values: '0+90x240 21720+120x259 52896+96x19'
+      - series: 'istio_requests_total{job="music-ingress", reporter="source", scenario="submitListeningBatch", response_code="422"}'
+        values: '0+120x520'
+      - series: 'istio_requests_total{job="music-ingress", reporter="source", scenario="other", response_code="503"}'
+        values: '0+120x520'
+    promql_expr_test:
+      - expr: music_listening:availability_bad:ratio30d
+        eval_time: 1h
+        exp_samples:
+          - labels: 'music_listening:availability_bad:ratio30d{}'
+            value: 0.125
+      - expr: music_listening:latency_bad:ratio30d
+        eval_time: 1h
+        exp_samples:
+          - labels: 'music_listening:latency_bad:ratio30d{}'
+            value: 0.25
+    alert_rule_test:
+      - alertname: ListeningBatchAvailabilityFastBurn
+        eval_time: 1h
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: "С4 · Приём пачек прослушиваний, падение доступности"
+              description: "За 1 ч и 5 мин более 0,72% запросов submitListeningBatch остались без HTTP 202. Проверьте ошибки шлюза и event-ingest."
+      - alertname: ListeningBatchLatencyFastBurn
+        eval_time: 1h
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: "С4 · Приём пачек прослушиваний, превышение задержки"
+              description: "За 1 ч и 5 мин более 14,4% запросов submitListeningBatch не получили HTTP 202 за 100 мс. Проверьте время подтверждения Kafka."
+      - alertname: ListeningBatchAvailabilityFastBurn
+        eval_time: 65m
+        exp_alerts: []
+      - alertname: ListeningBatchLatencyFastBurn
+        eval_time: 65m
+        exp_alerts: []
+      - alertname: ListeningBatchAvailabilityFastBurn
+        eval_time: 130m
+        exp_alerts: []
+      - alertname: ListeningBatchLatencyFastBurn
+        eval_time: 130m
+        exp_alerts: []
+  - interval: 15s
+    input_series:
+      - series: 'istio_requests_total{job="music-ingress", reporter="source", scenario="submitListeningBatch", response_code="504"}'
+        values: '0+15x20 300+0x19'
+      - series: 'istio_request_duration_milliseconds_bucket{job="music-ingress", reporter="source", scenario="submitListeningBatch", response_code="504", le="+Inf"}'
+        values: '0+15x20 300+0x19'
+    promql_expr_test:
+      - expr: music_listening:availability_bad:ratio5m
+        eval_time: 5m
+        exp_samples:
+          - labels: 'music_listening:availability_bad:ratio5m{}'
+            value: 1
+      - expr: music_listening:latency_bad:ratio5m
+        eval_time: 5m
+        exp_samples:
+          - labels: 'music_listening:latency_bad:ratio5m{}'
+            value: 1
+      - expr: music_listening:availability_bad:ratio5m
+        eval_time: 10m
+        exp_samples: []
+      - expr: music_listening:latency_bad:ratio5m
+        eval_time: 10m
+        exp_samples: []

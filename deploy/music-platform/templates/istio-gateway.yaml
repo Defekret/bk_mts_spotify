@@ -1,0 +1,116 @@
+{{- define "music-platform.contracts" -}}
+gateway:
+  - name: login
+    method: POST
+    uri: { exact: /v1/sessions }
+    server: 200ms
+playback:
+  - name: authorizePlayback
+    method: POST
+    uri: { exact: /v1/playback/authorizations }
+    server: 150ms
+    mesh: 135ms
+  - name: applyPayment
+    method: POST
+    uri: { exact: /v1/payments/events }
+    server: 1s
+    mesh: 900ms
+discovery:
+  - name: suggest
+    method: GET
+    uri: { exact: /v1/discovery/suggestions }
+    server: 120ms
+    mesh: 105ms
+  - name: search
+    method: GET
+    uri: { exact: /v1/discovery/search }
+    server: 400ms
+    mesh: 380ms
+  - name: getCatalogPage
+    method: GET
+    uri: { regex: '^/v1/discovery/catalog/(artist|album|track)/[^/]+$' }
+    server: 250ms
+    mesh: 230ms
+library:
+  - name: readLibrary
+    method: GET
+    uri: { exact: /v1/library }
+    server: 250ms
+    mesh: 230ms
+  - name: mutateLibrary
+    method: POST
+    uri: { exact: /v1/library/mutations }
+    server: 400ms
+    mesh: 380ms
+event-ingest:
+  - name: submitListeningBatch
+    method: POST
+    uri: { exact: /v1/listening/batches }
+    server: 100ms
+    mesh: 90ms
+stats:
+  - name: readArtistStats
+    method: GET
+    uri: { regex: '^/v1/stats/artists/[^/]+$' }
+    server: 400ms
+    mesh: 380ms
+release-ingest:
+  - name: createRelease
+    method: POST
+    uri: { exact: /v1/releases }
+    server: 800ms
+    mesh: 760ms
+  - name: completeUpload
+    method: POST
+    uri: { regex: '^/v1/releases/[^/]+/upload-completion$' }
+    server: 800ms
+    mesh: 760ms
+  - name: moderateRelease
+    method: POST
+    uri: { regex: '^/v1/releases/[^/]+/decisions$' }
+    server: 800ms
+    mesh: 760ms
+{{- end -}}
+
+{{- define "music-platform.httpRoute" -}}
+- name: {{ .op.name }}
+  match:
+    - method: { exact: {{ .op.method }} }
+      uri: {{ .op.uri | toJson }}
+  timeout: {{ .timeout }}
+  retries: { attempts: 0 }
+  route:
+    - destination:
+        host: {{ .host }}
+        port: { number: {{ .port }} }
+{{- end -}}
+
+{{- if .Values.services.gateway.enabled }}
+{{- $gateway := printf "gateway.%s.svc.cluster.local" .Release.Namespace }}
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata:
+  name: music-platform
+spec:
+  selector:
+    istio: ingress
+  servers:
+    - port: { number: 80, name: http, protocol: HTTP }
+      hosts: ["*"]
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: music-platform
+spec:
+  hosts: ["*"]
+  gateways: [music-platform]
+  http:
+    {{- range $service, $operations := include "music-platform.contracts" . | fromYaml }}
+    {{- if (index $.Values.services $service).enabled }}
+    {{- range $operations }}
+    {{- include "music-platform.httpRoute" (dict "op" . "timeout" .server "host" $gateway "port" $.Values.services.gateway.port) | nindent 4 }}
+    {{- end }}
+    {{- end }}
+    {{- end }}
+{{- end }}

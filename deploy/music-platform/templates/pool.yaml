@@ -1,0 +1,22 @@
+{{- if .Values.services.playback.enabled }}
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: playback
+spec:
+  host: playback.{{ .Release.Namespace }}.svc.cluster.local
+  trafficPolicy:
+    loadBalancer:
+      simple: LEAST_REQUEST
+    connectionPool:
+      tcp:
+        maxConnections: 64
+      http:
+        http1MaxPendingRequests: 32
+        http2MaxRequests: 128
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 5s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+{{- end }}

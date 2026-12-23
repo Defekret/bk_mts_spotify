@@ -1,0 +1,71 @@
+@startuml
+!include <C4/C4_Deployment>
+title Музыкальный стриминг · prod · площадка ЕС
+skinparam defaultFontName Arial
+skinparam nodesep 35
+skinparam ranksep 50
+Person(user, "Слушатель или артист")
+System_Ext(cdn, "Два CDN", "Раздача аудио и прогрев")
+Deployment_Node(eu, "Европейский союз", "Домашняя пара регионов") {
+  Deployment_Node(primary, "AWS eu-central-1 · Франкфурт", "VPC · три зоны a, b, c") {
+    Container(lb, "Публичный NLB", "AWS · managed", "Service LoadBalancer")
+    Deployment_Node(eks, "mts-spotify-prod", "EKS 1.34 · managed") {
+      Deployment_Node(az, "Одна из трёх зон × 3", "13 × m7i.8xlarge в каждой зоне", "Показаны верхние границы HPA на одну зону") {
+        Container(ingress, "istio-ingress × 12", "Envoy", "Входной шлюз")
+        Container(gw, "gateway × 15", "HTTP", "Проверка сессии и маршрутизация")
+        Container(play, "playback × 10", "HTTP", "Права и ссылки")
+        Container(search, "discovery × 7", "HTTP", "Поиск")
+        Container(lib, "library × 7", "HTTP", "Плейлисты")
+        Container(events, "event-ingest × 4", "HTTP", "Приём пачек")
+        Container(releases, "release-ingest × 2", "HTTP", "Приём релизов")
+        Container(stats, "stats × 2", "HTTP", "Отчёты")
+        Container(media, "media-worker × 11", "Kafka consumer", "Подготовка аудио")
+        Container(analytics, "analytics-worker × 6", "Kafka consumer", "Дедупликация и выплаты")
+        Container(istiod, "istiod × 1", "Istio", "Конфигурация прокси")
+      }
+      Container(metrics, "Мониторинг всего кластера", "Prometheus × 2 · Alertmanager × 2 · Operator × 1", "Две зоны, отдельные gp3 по 200 ГиБ для Prometheus")
+    }
+    Deployment_Node(stores, "Управляемые хранилища", "За пределами рабочих узлов EKS") {
+      ContainerDb(db, "postgres", "Aurora PostgreSQL", "Writer и два reader")
+      ContainerDb(cache, "redis", "ElastiCache", "16 шардов, по две реплики")
+      ContainerDb(index, "opensearch", "Amazon OpenSearch", "9 узлов данных и 3 master")
+      ContainerQueue(bus, "kafka", "Amazon MSK", "6 брокеров, RF 3")
+      ContainerDb(objects, "object-store", "Amazon S3 Standard", "Основной бакет и зеркало")
+      ContainerDb(ch, "clickhouse", "ClickHouse Cloud", "3 реплики по 64 ГиБ")
+    }
+  }
+  Deployment_Node(backup, "AWS eu-west-1 · Ирландия", "Резерв данных ЕС · managed") {
+    ContainerDb(drdb, "Aurora Global", "PostgreSQL", "Вторичный кластер")
+    ContainerQueue(drbus, "Amazon MSK", "Kafka", "6 брокеров, RF 3")
+    ContainerDb(drs3, "Amazon S3", "Standard", "Третья копия")
+  }
+}
+Rel(user, lb, "API")
+Rel(user, cdn, "Сегменты", "HTTPS")
+Rel(lb, ingress, "TCP 80")
+Rel(ingress, gw, "Маршруты")
+Rel(gw, play, "Запуск")
+Rel(gw, search, "Поиск")
+Rel(gw, lib, "Библиотека")
+Rel(gw, events, "Пачка")
+Rel(gw, stats, "Статистика")
+Rel(gw, releases, "Релиз")
+Rel(play, db, "Права")
+Rel(play, cache, "Аренда")
+Rel(search, cache, "Кэш")
+Rel(search, index, "Запрос")
+Rel(lib, db, "Версии")
+Rel(releases, db, "Outbox")
+Rel(releases, bus, "Изменения")
+Rel(events, bus, "ACK 1")
+Rel(events, drbus, "ACK 2")
+Rel(bus, analytics, "Пачки")
+Rel(bus, media, "Релизы")
+Rel(media, objects, "Кодировки")
+Rel(analytics, ch, "Факты")
+Rel(stats, ch, "Агрегаты")
+Rel(cdn, objects, "Промах", "Range")
+Rel(db, drdb, "RPO ≤ 60 с")
+Rel(objects, drs3, "Репликация")
+Rel(metrics, ingress, "Scrape")
+@enduml

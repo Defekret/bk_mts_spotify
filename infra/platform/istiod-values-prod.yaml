@@ -1,0 +1,14 @@
+autoscaleEnabled: false
+replicaCount: 3
+rollingMaxSurge: 1
+rollingMaxUnavailable: 0
+resources:
+  requests: { cpu: 500m, memory: 512Mi }
+pdb:
+  minAvailable: 2
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: DoNotSchedule
+    labelSelector:
+      matchLabels: { app: istiod }

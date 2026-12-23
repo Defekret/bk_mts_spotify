@@ -1,0 +1,29 @@
+﻿environment: dev
+global:
+  demo: true
+  zoneSpread: false
+  pdb: false
+  autoscaling:
+    minReplicas: 1
+    maxReplicas: 1
+    targetCPU: 70
+  metricsPort: 9090
+  imageRegistry: registry.example.com/music
+  demoImage: nginx:1.27-alpine
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: 500m, memory: 256Mi }
+  istio:
+    sidecarRequests: { cpu: 50m, memory: 64Mi }
+    sidecarLimits: { cpu: 250m, memory: 256Mi }
+services:
+  gateway: { enabled: true, port: 80 }
+  playback: { enabled: true, port: 80 }
+  discovery: { enabled: true, port: 80 }
+  library: { enabled: true, port: 80 }
+  event-ingest: { enabled: true, port: 80 }
+  analytics-worker: { enabled: true, port: 80 }
+  stats: { enabled: true, port: 80 }
+  release-ingest: { enabled: true, port: 80 }
+  media-worker: { enabled: true, port: 80 }
+

@@ -1,0 +1,58 @@
+crds:
+  enabled: true
+grafana:
+  enabled: false
+nodeExporter:
+  enabled: false
+kubeStateMetrics:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+prometheusOperator:
+  enabled: true
+  resources:
+    requests: { cpu: 200m, memory: 256Mi }
+  prometheusConfigReloader:
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+alertmanager:
+  enabled: true
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  alertmanagerSpec:
+    replicas: 2
+    podAntiAffinity: hard
+    podAntiAffinityTopologyKey: topology.kubernetes.io/zone
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+prometheus:
+  enabled: true
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  prometheusSpec:
+    replicas: 2
+    podAntiAffinity: hard
+    podAntiAffinityTopologyKey: topology.kubernetes.io/zone
+    resources:
+      requests: { cpu: "2", memory: 8Gi }
+    retention: 35d
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: music-gp3
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests:
+              storage: 200Gi
+    podMonitorSelector:
+      matchLabels: { release: kube-prometheus-stack }
+    podMonitorNamespaceSelector: {}
+    ruleSelector:
+      matchLabels: { release: kube-prometheus-stack }
+    ruleNamespaceSelector: {}

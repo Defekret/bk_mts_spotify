@@ -1,0 +1,16 @@
+{{- if .Values.global.demo }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: music-nginx-metrics
+data:
+  metrics.conf: |
+    server {
+      listen {{ .Values.global.metricsPort }};
+      location = /metrics {
+        default_type "text/plain; version=0.0.4";
+        return 200 '# TYPE nginx_build_info gauge\nnginx_build_info{version="$nginx_version"} 1\n';
+      }
+      location / { return 404; }
+    }
+{{- end }}

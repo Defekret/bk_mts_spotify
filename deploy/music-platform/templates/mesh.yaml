@@ -1,0 +1,18 @@
+{{- range $service, $operations := include "music-platform.contracts" . | fromYaml }}
+{{- $cfg := index $.Values.services $service }}
+{{- if and $cfg.enabled (ne $service "gateway") }}
+{{- $host := printf "%s.%s.svc.cluster.local" $service $.Release.Namespace }}
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: mesh-{{ $service }}
+spec:
+  hosts: [{{ $host }}]
+  gateways: [mesh]
+  http:
+    {{- range $operations }}
+    {{- include "music-platform.httpRoute" (dict "op" . "timeout" .mesh "host" $host "port" $cfg.port) | nindent 4 }}
+    {{- end }}
+{{- end }}
+{{- end }}
