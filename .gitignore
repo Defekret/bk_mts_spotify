@@ -1,0 +1,17 @@
+**/.terraform/
+*.tfstate
+*.tfstate.*
+infra/terraform/kubeconfig-*
+__pycache__/
+.dz4-cache/
+/.coursework/
+/submission/
+/DZ*.pdf
+*.zip
+*.tgz
+*.tar.gz
+*.rar
+*.7z
+.env
+*.tfvars.local
+terraform.tfstate.d/
