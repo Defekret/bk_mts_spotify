@@ -1,0 +1,167 @@
+openapi: "3.0.3"
+info: {title: library, version: "1.0.0", description: "Библиотека, плейлисты, подписки и пресейвы."}
+security:
+  - {bearerAuth: []}
+paths:
+  "/v1/library":
+    get:
+      operationId: readLibrary
+      x-scenarios: [С3]
+      description: "Читает библиотеку или страницу плейлиста. Для collection=playlist параметр id обязателен. Недоступные треки остаются в списке с available=false. Клиент передаёт minVersion из результата своей подтверждённой записи. Если реплика отстаёт, сервис читает подтверждённую версию у лидера."
+      parameters:
+        - name: collection
+          in: query
+          required: true
+          schema: {type: string, enum: [playlist, library, following, presaves]}
+        - {name: id, in: query, required: false, schema: {type: string, format: uuid}}
+        - {name: cursor, in: query, required: false, schema: {type: string, maxLength: 512}}
+        - name: limit
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+        - {name: minVersion, in: query, required: false, schema: {type: integer, minimum: 0}}
+      responses:
+        "200":
+          description: "Успешный ответ"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, items]
+                additionalProperties: false
+                properties:
+                  id: {type: string, format: uuid}
+                  title: {type: string}
+                  visibility: {type: string, enum: [public, private]}
+                  version: {type: integer, minimum: 0}
+                  items: {type: array, items: {$ref: "#/components/schemas/LibraryItem"}, maxItems: 100}
+                  nextCursor: {type: string, maxLength: 512}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        "504": {$ref: "#/components/responses/GatewayTimeout"}
+  "/v1/library/mutations":
+    post:
+      operationId: mutateLibrary
+      x-scenarios: [С3]
+      description: "Атомарно применяет команду. Для добавления, удаления и перестановки трека нужны targetId и itemId. Позиция обязательна для moveTrack. Создание требует title, изменение и удаление требуют targetId. Последовательные элементы совместного плейлиста получают порядок при фиксации. При конфликте expectedVersion возвращает 409. Повтор с ключом возвращает зафиксированный результат."
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: "Идентификатор логической операции. Тот же ключ и те же параметры возвращают сохранённый результат. Изменение параметров при том же ключе возвращает 409."
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/LibraryMutation"}}
+      responses:
+        "200":
+          description: "Успешный ответ"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, version, updatedAt]
+                additionalProperties: false
+                properties:
+                  id: {type: string, format: uuid}
+                  version: {type: integer, minimum: 0}
+                  updatedAt: {type: string, format: date-time}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: "Конфликт версии, состояния или ключа идемпотентности"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "422":
+          description: "Запрос не может быть исполнен в текущих условиях"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "429":
+          description: "Достигнута квота. Retry-After задаёт срок ожидания"
+          headers:
+            Retry-After:
+              schema: {type: integer, minimum: 0}
+              description: "Секунды до следующей допустимой попытки"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        "504": {$ref: "#/components/responses/GatewayTimeout"}
+components:
+  securitySchemes: {bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}}
+  schemas:
+    Error:
+      type: object
+      required: [code, message, requestId]
+      additionalProperties: false
+      properties: {code: {type: string}, message: {type: string}, requestId: {type: string, format: uuid}}
+    LibraryItem:
+      type: object
+      required: [id, kind, available]
+      additionalProperties: false
+      properties:
+        id: {type: string, format: uuid}
+        kind: {type: string, enum: [track, album, artist, playlist]}
+        title: {type: string}
+        available: {type: boolean}
+        position: {type: integer, minimum: 0}
+    LibraryMutation:
+      type: object
+      required: [action]
+      additionalProperties: false
+      properties:
+        action:
+          type: string
+          enum:
+            - createPlaylist
+            - updatePlaylist
+            - addTrack
+            - removeTrack
+            - moveTrack
+            - deletePlaylist
+            - restorePlaylist
+            - saveTrack
+            - unsaveTrack
+            - follow
+            - unfollow
+            - presave
+            - cancelPresave
+            - addCollaborator
+            - removeCollaborator
+        targetId: {type: string, format: uuid}
+        itemId: {type: string, format: uuid}
+        kind: {type: string, enum: [track, album, artist, playlist, account]}
+        position: {type: integer, minimum: 0}
+        expectedVersion: {type: integer, minimum: 0}
+        title: {type: string, minLength: 1, maxLength: 160}
+        visibility: {type: string, enum: [public, private]}
+  responses:
+    BadRequest:
+      description: "Некорректные параметры или тело запроса"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Unauthorized:
+      description: "Требуется действительная аутентификация"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Forbidden:
+      description: "Операция запрещена для аккаунта, тарифа или страны"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    NotFound:
+      description: "Ресурс не найден"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Unavailable:
+      description: "Сервис временно недоступен"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    GatewayTimeout:
+      description: "Истёк срок ответа зависимости"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}

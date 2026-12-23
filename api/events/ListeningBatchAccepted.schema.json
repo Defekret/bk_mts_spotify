@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ListeningBatchAccepted",
+  "description": "Ключ Kafka составляется из accountId и региона размещения. eventId конверта совпадает с batchId. Для каждого элемента artistId, country и plan берутся из проверенного подтверждения воспроизведения. Консьюмер дедуплицирует событие по eventId элемента и начисление по playbackId.",
+  "$comment": "Сценарии: С4. Топик Kafka: listening-batches.",
+  "type": "object",
+  "required": ["eventId", "schemaVersion", "producedAt", "batchId", "accountId", "events"],
+  "additionalProperties": false,
+  "properties": {
+    "eventId": {"type": "string", "format": "uuid"},
+    "schemaVersion": {"type": "integer", "enum": [1]},
+    "producedAt": {"type": "string", "format": "date-time"},
+    "batchId": {"type": "string", "format": "uuid"},
+    "accountId": {"type": "string", "format": "uuid"},
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "eventId",
+          "playbackId",
+          "trackId",
+          "deviceId",
+          "kind",
+          "occurredAt",
+          "playedMs",
+          "offline",
+          "artistId",
+          "country",
+          "plan"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "eventId": {"type": "string", "format": "uuid"},
+          "playbackId": {"type": "string", "format": "uuid"},
+          "trackId": {"type": "string", "format": "uuid"},
+          "deviceId": {"type": "string", "format": "uuid"},
+          "kind": {"type": "string", "enum": ["start", "end"]},
+          "occurredAt": {"type": "string", "format": "date-time"},
+          "playedMs": {"type": "integer", "minimum": 0},
+          "offline": {"type": "boolean"},
+          "artistId": {"type": "string", "format": "uuid"},
+          "country": {"type": "string", "pattern": "^[A-Z]{2}$"},
+          "plan": {"type": "string", "enum": ["free", "premium"]}
+        }
+      },
+      "minItems": 1,
+      "maxItems": 100
+    }
+  }
+}

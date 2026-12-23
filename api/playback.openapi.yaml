@@ -1,0 +1,159 @@
+openapi: "3.0.3"
+info:
+  title: playback
+  version: "1.0.0"
+  description: "Проверка прав, тарифов, устройств и оформление лицензии воспроизведения."
+security:
+  - {bearerAuth: []}
+paths:
+  "/v1/playback/authorizations":
+    post:
+      operationId: authorizePlayback
+      x-scenarios: [С1]
+      description: "Проверяет тариф, страну, права, ограничения устройства и пропуска. playbackId используется как ключ одной попытки воспроизведения. Ответ содержит ссылки CDN и ключ, обёрнутый для устройства. Для продления mode=offline сервис сверяет срок подписки и действующие права при первом выходе устройства в сеть. Приложение не полагается на локальную лицензию дольше 30 дней."
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/PlaybackRequest"}}
+      responses:
+        "200":
+          description: "Успешный ответ"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/PlaybackGrant"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404":
+          description: "Ресурс не найден"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "410":
+          description: "Ресурс больше недоступен"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "422":
+          description: "Запрос не может быть исполнен в текущих условиях"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "429":
+          description: "Достигнута квота. Retry-After задаёт срок ожидания"
+          headers:
+            Retry-After:
+              schema: {type: integer, minimum: 0}
+              description: "Секунды до следующей допустимой попытки"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        "504": {$ref: "#/components/responses/GatewayTimeout"}
+  "/v1/payments/events":
+    post:
+      operationId: applyPayment
+      x-scenarios: [С1]
+      description: "Применяет изменение тарифа по eventId. Повтор с тем же содержимым успешен. Устаревшая версия effectiveAt не перезаписывает более новое состояние."
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/PaymentEvent"}}
+      responses:
+        "204": {description: Выполнено}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        "504": {$ref: "#/components/responses/GatewayTimeout"}
+components:
+  securitySchemes: {bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}}
+  schemas:
+    Error:
+      type: object
+      required: [code, message, requestId]
+      additionalProperties: false
+      properties: {code: {type: string}, message: {type: string}, requestId: {type: string, format: uuid}}
+    PlaybackRequest:
+      type: object
+      required: [trackId, deviceId, mode, action, playbackId]
+      additionalProperties: false
+      properties:
+        trackId: {type: string, format: uuid}
+        deviceId: {type: string, format: uuid}
+        mode: {type: string, enum: [online, offline]}
+        action: {type: string, enum: [start, skip, prefetch, renew]}
+        playbackId: {type: string, format: uuid}
+    AudioSource:
+      type: object
+      required: [url, bitrateKbps, codec, rangeLengthBytes]
+      additionalProperties: false
+      properties:
+        url: {type: string, format: uri}
+        bitrateKbps: {type: integer, enum: [96, 160, 256, 320]}
+        codec: {type: string, enum: [aac, opus]}
+        rangeLengthBytes: {type: integer, minimum: 1}
+    PlaybackGrant:
+      type: object
+      required:
+        - playbackId
+        - sources
+        - wrappedKey
+        - expiresAt
+        - plan
+        - playAd
+        - fallbackProof
+        - revocationsUrl
+        - listeningProof
+      additionalProperties: false
+      properties:
+        playbackId: {type: string, format: uuid}
+        sources: {type: array, items: {$ref: "#/components/schemas/AudioSource"}, minItems: 1, maxItems: 4}
+        wrappedKey: {type: string, format: byte}
+        expiresAt: {type: string, format: date-time}
+        plan: {type: string, enum: [free, premium]}
+        remainingSkips: {type: integer, minimum: 0}
+        playAd: {type: boolean}
+        offlineLeaseUntil: {type: string, format: date-time}
+        fallbackProof:
+          type: string
+          format: byte
+          description: "Подписанное подтверждение прав для данного аккаунта, устройства, трека и страны. Действительно до 24 часов и только при свежем подписанном списке отозванных прав."
+        revocationsUrl: {type: string, format: uri}
+        listeningProof:
+          type: string
+          format: byte
+          description: "Компактное подписанное свидетельство с треком, артистом, аккаунтом, устройством, страной, тарифом и сроком. Для online связано с playbackId. Для offline связано с лицензией на устройство и трек, а приложение создаёт отдельный playbackId для каждого офлайн-запуска."
+    PaymentEvent:
+      type: object
+      required: [eventId, accountId, plan, tier, effectiveAt]
+      additionalProperties: false
+      properties:
+        eventId: {type: string, format: uuid}
+        accountId: {type: string, format: uuid}
+        plan: {type: string, enum: [free, premium]}
+        tier: {type: string, enum: [free, individual, duo, family, student]}
+        effectiveAt: {type: string, format: date-time}
+        activeUntil: {type: string, format: date-time}
+  responses:
+    BadRequest:
+      description: "Некорректные параметры или тело запроса"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Unauthorized:
+      description: "Требуется действительная аутентификация"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Forbidden:
+      description: "Операция запрещена для аккаунта, тарифа или страны"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Conflict:
+      description: "Конфликт версии, состояния или ключа идемпотентности"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Unavailable:
+      description: "Сервис временно недоступен"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    GatewayTimeout:
+      description: "Истёк срок ответа зависимости"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}

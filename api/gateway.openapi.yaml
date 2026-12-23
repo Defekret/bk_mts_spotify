@@ -1,0 +1,705 @@
+openapi: "3.0.3"
+info:
+  title: gateway
+  version: "1.0.0"
+  description: "Публичный API слушателей и поставщиков, маршрутизация после аутентификации и подписанный webhook биллинга."
+security:
+  - {bearerAuth: []}
+paths:
+  "/v1/sessions":
+    post:
+      operationId: login
+      x-scenarios: [С1]
+      description: "Проверяет учётные данные. Регион аккаунта определяется до обращения к региональному разделу базы. Сеанс выдаётся с ограниченным сроком действия."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, regionHint]
+              additionalProperties: false
+              properties:
+                email: {type: string, format: email}
+                password: {type: string, format: password, minLength: 1, maxLength: 128}
+                regionHint:
+                  type: string
+                  description: "Код домашнего региона из сохранённой сессии или выбранный при первом входе."
+      responses:
+        "200":
+          description: "Успешный ответ"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accessToken, expiresAt, accountId, region]
+                additionalProperties: false
+                properties:
+                  accessToken: {type: string}
+                  expiresAt: {type: string, format: date-time}
+                  accountId: {type: string, format: uuid}
+                  region: {type: string}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        "504": {$ref: "#/components/responses/GatewayTimeout"}
+      security: []
+  "/v1/playback/authorizations":
+    post:
+      operationId: authorizePlayback
+      x-scenarios: [С1]
+      description: "Проверяет тариф, страну, права, ограничения устройства и пропуска. playbackId используется как ключ одной попытки воспроизведения. Ответ содержит ссылки CDN и ключ, обёрнутый для устройства. Для продления mode=offline сервис сверяет срок подписки и действующие права при первом выходе устройства в сеть. Приложение не полагается на локальную лицензию дольше 30 дней."
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/PlaybackRequest"}}
+      responses:
+        "200":
+          description: "Успешный ответ"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/PlaybackGrant"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "410":
+          description: "Ресурс больше недоступен"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        "504": {$ref: "#/components/responses/GatewayTimeout"}
+  "/v1/discovery/suggestions":
+    get:
+      operationId: suggest
+      x-scenarios: [С2]
+      description: "Подсказки с учётом страны, опечаток и транслитерации."
+      parameters:
+        - {name: q, in: query, required: true, schema: {type: string, minLength: 1, maxLength: 256}}
+      responses:
+        "200":
+          description: "Успешный ответ"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/CatalogItem"}, maxItems: 10}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        "504": {$ref: "#/components/responses/GatewayTimeout"}
+  "/v1/discovery/search":
+    get:
+      operationId: search
+      x-scenarios: [С2]
+      description: "Полный поиск по трекам, альбомам, артистам и публичным плейлистам с фильтром доступности."
+      parameters:
+        - {name: q, in: query, required: true, schema: {type: string, minLength: 1, maxLength: 256}}
+        - {name: cursor, in: query, required: false, schema: {type: string, maxLength: 512}}
+        - name: limit
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      responses:
+        "200":
+          description: "Успешный ответ"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/CatalogItem"}, maxItems: 100}
+                  nextCursor: {type: string, maxLength: 512}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        "504": {$ref: "#/components/responses/GatewayTimeout"}
+  "/v1/discovery/catalog/{kind}/{id}":
+    get:
+      operationId: getCatalogPage
+      x-scenarios: [С2]
+      description: "Страница артиста, альбома или трека. Будущий релиз доступен как анонс без воспроизводимых треков. Страница трека включает приблизительный счётчик завершённого суточного среза, если он готов."
+      parameters:
+        - {name: kind, in: path, required: true, schema: {type: string, enum: [artist, album, track]}}
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: cursor, in: query, required: false, schema: {type: string, maxLength: 512}}
+        - name: limit
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      responses:
+        "200":
+          description: "Успешный ответ"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [item, children, canPresave]
+                additionalProperties: false
+                properties:
+                  item: {$ref: "#/components/schemas/CatalogItem"}
+                  children: {type: array, items: {$ref: "#/components/schemas/CatalogItem"}}
+                  canPresave: {type: boolean}
+                  nextCursor: {type: string, maxLength: 512}
+                  plays: {type: integer, minimum: 0, format: int64}
+                  playsAsOf: {type: string, format: date}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        "504": {$ref: "#/components/responses/GatewayTimeout"}
+  "/v1/library":
+    get:
+      operationId: readLibrary
+      x-scenarios: [С3]
+      description: "Читает библиотеку или страницу плейлиста. Для collection=playlist параметр id обязателен. Недоступные треки остаются в списке с available=false. Клиент передаёт minVersion из результата своей подтверждённой записи. Если реплика отстаёт, сервис читает подтверждённую версию у лидера."
+      parameters:
+        - name: collection
+          in: query
+          required: true
+          schema: {type: string, enum: [playlist, library, following, presaves]}
+        - {name: id, in: query, required: false, schema: {type: string, format: uuid}}
+        - {name: cursor, in: query, required: false, schema: {type: string, maxLength: 512}}
+        - name: limit
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+        - {name: minVersion, in: query, required: false, schema: {type: integer, minimum: 0}}
+      responses:
+        "200":
+          description: "Успешный ответ"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, items]
+                additionalProperties: false
+                properties:
+                  id: {type: string, format: uuid}
+                  title: {type: string}
+                  visibility: {type: string, enum: [public, private]}
+                  version: {type: integer, minimum: 0}
+                  items: {type: array, items: {$ref: "#/components/schemas/LibraryItem"}, maxItems: 100}
+                  nextCursor: {type: string, maxLength: 512}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        "504": {$ref: "#/components/responses/GatewayTimeout"}
+  "/v1/library/mutations":
+    post:
+      operationId: mutateLibrary
+      x-scenarios: [С3]
+      description: "Атомарно применяет команду. Для добавления, удаления и перестановки трека нужны targetId и itemId. Позиция обязательна для moveTrack. Создание требует title, изменение и удаление требуют targetId. Последовательные элементы совместного плейлиста получают порядок при фиксации. При конфликте expectedVersion возвращает 409. Повтор с ключом возвращает зафиксированный результат."
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: "Идентификатор логической операции. Тот же ключ и те же параметры возвращают сохранённый результат. Изменение параметров при том же ключе возвращает 409."
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/LibraryMutation"}}
+      responses:
+        "200":
+          description: "Успешный ответ"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, version, updatedAt]
+                additionalProperties: false
+                properties:
+                  id: {type: string, format: uuid}
+                  version: {type: integer, minimum: 0}
+                  updatedAt: {type: string, format: date-time}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        "504": {$ref: "#/components/responses/GatewayTimeout"}
+  "/v1/listening/batches":
+    post:
+      operationId: submitListeningBatch
+      x-scenarios: [С4]
+      description: "Подтверждает запись пачки только после подтверждения Kafka. Повтор с теми же идентификаторами может оставить вторую запись в журнале, но события и зачтённые прослушивания дедуплицируются. Сервер проверяет подпись listeningProof, соответствие аккаунта, трека и устройства. Для online проверяется playbackId, для offline проверяется срок лицензии на момент события и приём не позднее 30 дней после события. Исторические страна и тариф берутся из подтверждения."
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/ListeningBatch"}}
+      responses:
+        "202":
+          description: "Принято в обработку"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [batchId, acceptedCount]
+                additionalProperties: false
+                properties:
+                  batchId: {type: string, format: uuid}
+                  acceptedCount: {type: integer, minimum: 1, maximum: 100}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "413":
+          description: "Размер запроса превышает лимит"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        "504": {$ref: "#/components/responses/GatewayTimeout"}
+  "/v1/stats/artists/{artistId}":
+    get:
+      operationId: readArtistStats
+      x-scenarios: [С4]
+      description: "Статистика зачтённых прослушиваний авторизованного артиста или правообладателя за диапазон дней. Результат группируется по треку, стране и дню."
+      parameters:
+        - {name: artistId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: from, in: query, required: true, schema: {type: string, format: date}}
+        - {name: to, in: query, required: true, schema: {type: string, format: date}}
+        - {name: trackId, in: query, required: false, schema: {type: string, format: uuid}}
+        - {name: country, in: query, required: false, schema: {type: string, pattern: "^[A-Z]{2}$"}}
+        - {name: cursor, in: query, required: false, schema: {type: string, maxLength: 512}}
+        - name: limit
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      responses:
+        "200":
+          description: "Успешный ответ"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rows, freshThrough]
+                additionalProperties: false
+                properties:
+                  rows:
+                    type: array
+                    items:
+                      type: object
+                      required: [trackId, country, day, plays]
+                      additionalProperties: false
+                      properties:
+                        trackId: {type: string, format: uuid}
+                        country: {type: string, pattern: "^[A-Z]{2}$"}
+                        day: {type: string, format: date}
+                        plays: {type: integer, minimum: 0, format: int64}
+                    maxItems: 100
+                  freshThrough: {type: string, format: date-time}
+                  nextCursor: {type: string, maxLength: 512}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        "504": {$ref: "#/components/responses/GatewayTimeout"}
+  "/v1/releases":
+    post:
+      operationId: createRelease
+      x-scenarios: [С5]
+      description: "Сохраняет метаданные, резервирует квоту поставщика и возвращает подписанный PUT отдельно для каждого файла. Поставщик вызывает операцию для каждого релиза в пакете."
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: "Идентификатор логической операции. Тот же ключ и те же параметры возвращают сохранённый результат. Изменение параметров при том же ключе возвращает 409."
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/ReleaseSubmission"}}
+      responses:
+        "201":
+          description: Создано
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [releaseId, version, uploadUrls, expiresAt]
+                additionalProperties: false
+                properties:
+                  releaseId: {type: string, format: uuid}
+                  version: {type: integer, minimum: 1}
+                  uploadUrls: {type: array, items: {$ref: "#/components/schemas/UploadTarget"}, minItems: 1}
+                  expiresAt: {type: string, format: date-time}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        "504": {$ref: "#/components/responses/GatewayTimeout"}
+  "/v1/releases/{releaseId}/upload-completion":
+    post:
+      operationId: completeUpload
+      x-scenarios: [С5]
+      description: "Проверяет наличие и контрольную сумму объектов. После записи состояния и outbox возвращает подтверждение, проверка и перекодирование идут асинхронно."
+      parameters:
+        - {name: releaseId, in: path, required: true, schema: {type: string, format: uuid}}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: "Идентификатор логической операции. Тот же ключ и те же параметры возвращают сохранённый результат. Изменение параметров при том же ключе возвращает 409."
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [objects, expectedVersion]
+              additionalProperties: false
+              properties:
+                objects: {type: array, items: {$ref: "#/components/schemas/UploadedObject"}, minItems: 1}
+                expectedVersion: {type: integer, minimum: 1}
+      responses:
+        "202":
+          description: "Принято в обработку"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/ReleaseState"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        "504": {$ref: "#/components/responses/GatewayTimeout"}
+  "/v1/releases/{releaseId}/decisions":
+    post:
+      operationId: moderateRelease
+      x-scenarios: [С5]
+      description: "В зависимости от прав субъекта утверждает или отклоняет релиз, снимает его с публикации либо меняет страны. Для licenseUpdate обязательны countries, для reject и takedown обязателен reason. Решение и запись в outbox фиксируются атомарно."
+      parameters:
+        - {name: releaseId, in: path, required: true, schema: {type: string, format: uuid}}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: "Идентификатор логической операции. Тот же ключ и те же параметры возвращают сохранённый результат. Изменение параметров при том же ключе возвращает 409."
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, expectedVersion]
+              additionalProperties: false
+              properties:
+                action: {type: string, enum: [approve, reject, takedown, licenseUpdate]}
+                expectedVersion: {type: integer, minimum: 1}
+                countries:
+                  type: array
+                  items: {type: string, pattern: "^[A-Z]{2}$"}
+                  uniqueItems: true
+                  minItems: 1
+                  maxItems: 250
+                reason: {type: string, maxLength: 1024}
+      responses:
+        "200":
+          description: "Успешный ответ"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/ReleaseState"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        "504": {$ref: "#/components/responses/GatewayTimeout"}
+  "/v1/payments/events":
+    post:
+      operationId: applyPayment
+      x-scenarios: [С1]
+      description: "Применяет изменение тарифа по eventId. Повтор с тем же содержимым успешен. Устаревшая версия effectiveAt не перезаписывает более новое состояние. Публичный шлюз сверяет подпись и допустимое время webhook перед пересылкой."
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/PaymentEvent"}}
+      responses:
+        "204": {description: Выполнено}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        "504": {$ref: "#/components/responses/GatewayTimeout"}
+      parameters:
+        - {name: X-Billing-Signature, in: header, required: true, schema: {type: string}}
+        - name: X-Billing-Timestamp
+          in: header
+          required: true
+          schema: {type: string, format: date-time}
+      security:
+        - {billingSignature: []}
+components:
+  securitySchemes:
+    billingSignature: {type: apiKey, in: header, name: X-Billing-Signature}
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
+  schemas:
+    Error:
+      type: object
+      required: [code, message, requestId]
+      additionalProperties: false
+      properties: {code: {type: string}, message: {type: string}, requestId: {type: string, format: uuid}}
+    PlaybackRequest:
+      type: object
+      required: [trackId, deviceId, mode, action, playbackId]
+      additionalProperties: false
+      properties:
+        trackId: {type: string, format: uuid}
+        deviceId: {type: string, format: uuid}
+        mode: {type: string, enum: [online, offline]}
+        action: {type: string, enum: [start, skip, prefetch, renew]}
+        playbackId: {type: string, format: uuid}
+    AudioSource:
+      type: object
+      required: [url, bitrateKbps, codec, rangeLengthBytes]
+      additionalProperties: false
+      properties:
+        url: {type: string, format: uri}
+        bitrateKbps: {type: integer, enum: [96, 160, 256, 320]}
+        codec: {type: string, enum: [aac, opus]}
+        rangeLengthBytes: {type: integer, minimum: 1}
+    PlaybackGrant:
+      type: object
+      required:
+        - playbackId
+        - sources
+        - wrappedKey
+        - expiresAt
+        - plan
+        - playAd
+        - fallbackProof
+        - revocationsUrl
+        - listeningProof
+      additionalProperties: false
+      properties:
+        playbackId: {type: string, format: uuid}
+        sources: {type: array, items: {$ref: "#/components/schemas/AudioSource"}, minItems: 1, maxItems: 4}
+        wrappedKey: {type: string, format: byte}
+        expiresAt: {type: string, format: date-time}
+        plan: {type: string, enum: [free, premium]}
+        remainingSkips: {type: integer, minimum: 0}
+        playAd: {type: boolean}
+        offlineLeaseUntil: {type: string, format: date-time}
+        fallbackProof:
+          type: string
+          format: byte
+          description: "Подписанное подтверждение прав для данного аккаунта, устройства, трека и страны. Действительно до 24 часов и только при свежем подписанном списке отозванных прав."
+        revocationsUrl: {type: string, format: uri}
+        listeningProof:
+          type: string
+          format: byte
+          description: "Компактное подписанное свидетельство с треком, артистом, аккаунтом, устройством, страной, тарифом и сроком. Для online связано с playbackId. Для offline связано с лицензией на устройство и трек, а приложение создаёт отдельный playbackId для каждого офлайн-запуска."
+    PaymentEvent:
+      type: object
+      required: [eventId, accountId, plan, tier, effectiveAt]
+      additionalProperties: false
+      properties:
+        eventId: {type: string, format: uuid}
+        accountId: {type: string, format: uuid}
+        plan: {type: string, enum: [free, premium]}
+        tier: {type: string, enum: [free, individual, duo, family, student]}
+        effectiveAt: {type: string, format: date-time}
+        activeUntil: {type: string, format: date-time}
+    CatalogItem:
+      type: object
+      required: [id, kind, title, available]
+      additionalProperties: false
+      properties:
+        id: {type: string, format: uuid}
+        kind: {type: string, enum: [track, album, artist, playlist]}
+        title: {type: string}
+        available: {type: boolean}
+        releaseAt: {type: string, format: date-time}
+    LibraryItem:
+      type: object
+      required: [id, kind, available]
+      additionalProperties: false
+      properties:
+        id: {type: string, format: uuid}
+        kind: {type: string, enum: [track, album, artist, playlist]}
+        title: {type: string}
+        available: {type: boolean}
+        position: {type: integer, minimum: 0}
+    LibraryMutation:
+      type: object
+      required: [action]
+      additionalProperties: false
+      properties:
+        action:
+          type: string
+          enum:
+            - createPlaylist
+            - updatePlaylist
+            - addTrack
+            - removeTrack
+            - moveTrack
+            - deletePlaylist
+            - restorePlaylist
+            - saveTrack
+            - unsaveTrack
+            - follow
+            - unfollow
+            - presave
+            - cancelPresave
+            - addCollaborator
+            - removeCollaborator
+        targetId: {type: string, format: uuid}
+        itemId: {type: string, format: uuid}
+        kind: {type: string, enum: [track, album, artist, playlist, account]}
+        position: {type: integer, minimum: 0}
+        expectedVersion: {type: integer, minimum: 0}
+        title: {type: string, minLength: 1, maxLength: 160}
+        visibility: {type: string, enum: [public, private]}
+    ListeningEvent:
+      type: object
+      required: [eventId, playbackId, trackId, deviceId, kind, occurredAt, playedMs, offline, listeningProof]
+      additionalProperties: false
+      properties:
+        eventId: {type: string, format: uuid}
+        playbackId: {type: string, format: uuid}
+        trackId: {type: string, format: uuid}
+        deviceId: {type: string, format: uuid}
+        kind: {type: string, enum: [start, end]}
+        occurredAt: {type: string, format: date-time}
+        playedMs: {type: integer, minimum: 0}
+        offline: {type: boolean}
+        listeningProof:
+          type: string
+          format: byte
+          description: "Подписанное подтверждение из разрешения воспроизведения. При повторе события неизменно."
+    ListeningBatch:
+      type: object
+      required: [batchId, events]
+      additionalProperties: false
+      properties:
+        batchId: {type: string, format: uuid}
+        events: {type: array, items: {$ref: "#/components/schemas/ListeningEvent"}, minItems: 1, maxItems: 100}
+    ReleaseSubmission:
+      type: object
+      required: [title, artistIds, releaseAt, countries, usesAi, tracks, cover]
+      additionalProperties: false
+      properties:
+        title: {type: string, maxLength: 256}
+        artistIds: {type: array, items: {type: string, format: uuid}, minItems: 1}
+        releaseAt: {type: string, format: date-time}
+        countries:
+          type: array
+          items: {type: string, pattern: "^[A-Z]{2}$"}
+          uniqueItems: true
+          minItems: 1
+          maxItems: 250
+        usesAi: {type: boolean}
+        tracks: {type: array, items: {$ref: "#/components/schemas/TrackSubmission"}, minItems: 1, maxItems: 100}
+        cover: {$ref: "#/components/schemas/UploadAsset"}
+    TrackSubmission:
+      type: object
+      required: [clientTrackId, title, isrc, durationMs, explicit, source]
+      additionalProperties: false
+      properties:
+        clientTrackId: {type: string, format: uuid}
+        title: {type: string, maxLength: 256}
+        isrc: {type: string, pattern: "^[A-Z0-9]{12}$"}
+        durationMs: {type: integer, minimum: 1}
+        explicit: {type: boolean}
+        source: {$ref: "#/components/schemas/UploadAsset"}
+    UploadAsset:
+      type: object
+      required: [contentType, byteLength, sha256]
+      additionalProperties: false
+      properties:
+        contentType: {type: string, enum: [audio/flac, audio/wav, image/jpeg, image/png]}
+        byteLength: {type: integer, minimum: 1, format: int64}
+        sha256: {type: string, pattern: "^[A-Fa-f0-9]{64}$"}
+    UploadTarget:
+      type: object
+      required: [objectKey, putUrl, contentType, sha256]
+      additionalProperties: false
+      properties:
+        objectKey: {type: string}
+        putUrl: {type: string, format: uri}
+        contentType: {type: string}
+        sha256: {type: string}
+    UploadedObject:
+      type: object
+      required: [objectKey, sha256]
+      additionalProperties: false
+      properties: {objectKey: {type: string}, sha256: {type: string, pattern: "^[A-Fa-f0-9]{64}$"}}
+    ReleaseState:
+      type: object
+      required: [releaseId, version, state]
+      additionalProperties: false
+      properties:
+        releaseId: {type: string, format: uuid}
+        version: {type: integer, minimum: 1}
+        state:
+          type: string
+          enum: [awaitingUpload, processing, awaitingModeration, approved, published, rejected, withdrawn]
+  responses:
+    BadRequest:
+      description: "Некорректные параметры или тело запроса"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Unauthorized:
+      description: "Требуется действительная аутентификация"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    RateLimited:
+      description: "Достигнута квота. Retry-After задаёт срок ожидания"
+      headers:
+        Retry-After: {schema: {type: integer, minimum: 0}, description: "Секунды до следующей допустимой попытки"}
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Unavailable:
+      description: "Сервис временно недоступен"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    GatewayTimeout:
+      description: "Истёк срок ответа зависимости"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Forbidden:
+      description: "Операция запрещена для аккаунта, тарифа или страны"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    NotFound:
+      description: "Ресурс не найден"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Conflict:
+      description: "Конфликт версии, состояния или ключа идемпотентности"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Unprocessable:
+      description: "Запрос не может быть исполнен в текущих условиях"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}

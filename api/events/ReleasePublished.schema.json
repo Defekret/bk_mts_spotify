@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ReleasePublished",
+  "description": "Ключ Kafka равен releaseId. Библиотека дедуплицирует событие по eventId и применяет новые версии по порядку.",
+  "$comment": "Сценарии: С3, С5. Топик Kafka: release-publications.",
+  "type": "object",
+  "required": [
+    "eventId",
+    "schemaVersion",
+    "producedAt",
+    "releaseId",
+    "albumId",
+    "artistIds",
+    "trackIds",
+    "countryCodes",
+    "publicationVersion",
+    "publishedAt"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "eventId": {"type": "string", "format": "uuid"},
+    "schemaVersion": {"type": "integer", "enum": [1]},
+    "producedAt": {"type": "string", "format": "date-time"},
+    "releaseId": {"type": "string", "format": "uuid"},
+    "albumId": {"type": "string", "format": "uuid"},
+    "artistIds": {
+      "type": "array",
+      "items": {"type": "string", "format": "uuid"},
+      "minItems": 1
+    },
+    "trackIds": {
+      "type": "array",
+      "items": {"type": "string", "format": "uuid"},
+      "minItems": 1
+    },
+    "countryCodes": {
+      "type": "array",
+      "items": {"type": "string", "pattern": "^[A-Z]{2}$"},
+      "uniqueItems": true,
+      "minItems": 1,
+      "maxItems": 250
+    },
+    "publicationVersion": {"type": "integer", "minimum": 1},
+    "publishedAt": {"type": "string", "format": "date-time"}
+  }
+}
