@@ -1,0 +1,157 @@
+openapi: "3.0.3"
+info:
+  title: CDN
+  version: "1.0.0"
+  description: "Абстракция интерфейсов двух CDN-провайдеров. Публичное чтение использует разрешение на аудио, управление прогревом использует служебный токен."
+security:
+  - {bearerAuth: []}
+paths:
+  "/v1/audio/{key}":
+    get:
+      operationId: getAudioSegment
+      x-scenarios: [С1]
+      description: "Подписанный HTTPS GET для зашифрованного аудио с Range. По префиксу revocations/ возвращает подписанный список отзывов для страны. Клиент проверяет подпись списка и его возраст до 1 часа перед использованием fallbackProof (до 24 часов). Для снапшота Range не нужен. Объекты аудио всегда зашифрованы. Для аудио обязателен Range и либо временная подпись URL, либо X-Playback-Proof при деградации проверки прав. Оба режима проверяют версию и область действия разрешения."
+      parameters:
+        - name: key
+          in: path
+          required: true
+          description: "Непрозрачный ключ объекта с кодированным префиксом audio/ или revocations/."
+          schema: {type: string}
+        - name: Range
+          in: header
+          required: false
+          schema: {type: string, pattern: "^bytes=[0-9]+-[0-9]+$"}
+        - {name: sig, in: query, required: false, schema: {type: string}}
+        - {name: expiresAt, in: query, required: false, schema: {type: string, format: date-time}}
+        - name: X-Playback-Proof
+          in: header
+          required: false
+          description: "Подписанное подтверждение до 24 часов для аварийной выдачи сегмента. CDN и клиент требуют действующий снимок отзывов для страны."
+          schema: {type: string, format: byte}
+      responses:
+        "200":
+          description: "Текущий подписанный список отзывов"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/RevocationSnapshot"}}
+          headers:
+            Cache-Control: {schema: {type: string}, description: "Короткий TTL подписанного снимка"}
+            ETag: {schema: {type: string}, description: "Версия объекта"}
+        "206":
+          description: "Зашифрованный диапазон байтов"
+          content:
+            application/octet-stream: {schema: {type: string, format: binary}}
+          headers:
+            Content-Range: {schema: {type: string}, description: "Диапазон и полный размер объекта"}
+            ETag: {schema: {type: string}, description: "Версия объекта"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404":
+          description: "Ресурс не найден"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "410":
+          description: "Ресурс больше недоступен"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "416":
+          description: "Диапазон байтов вне объекта"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "429": {$ref: "#/components/responses/RateLimited"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        "504": {$ref: "#/components/responses/GatewayTimeout"}
+      security: []
+  "/v1/prewarm":
+    post:
+      operationId: prewarmAudio
+      x-scenarios: [С1, С5]
+      description: "Ставит прогрев по назначенным ключам или запрашивает у CDN выбор ключей по росту просмотров. Политика scheduled используется перед датой выхода и hot для всплесков. Одинаковый ключ задания возвращает исходный результат."
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: "Идентификатор логической операции. Тот же ключ и те же параметры возвращают сохранённый результат. Изменение параметров при том же ключе возвращает 409."
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [strategy, regions]
+              additionalProperties: false
+              properties:
+                strategy: {type: string, enum: [scheduled, hot]}
+                objectKeys: {type: array, items: {type: string}}
+                regions: {type: array, items: {type: string}, minItems: 1}
+                releaseAt: {type: string, format: date-time}
+      responses:
+        "202":
+          description: "Принято в обработку"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [jobId, acceptedKeys, acceptedAt]
+                additionalProperties: false
+                properties:
+                  jobId: {type: string, format: uuid}
+                  acceptedKeys: {type: array, items: {type: string}}
+                  acceptedAt: {type: string, format: date-time}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401":
+          description: "Требуется действительная аутентификация"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: "Конфликт версии, состояния или ключа идемпотентности"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "429": {$ref: "#/components/responses/RateLimited"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        "504": {$ref: "#/components/responses/GatewayTimeout"}
+      security:
+        - {bearerAuth: []}
+components:
+  securitySchemes: {bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}}
+  schemas:
+    Error:
+      type: object
+      required: [code, message, requestId]
+      additionalProperties: false
+      properties: {code: {type: string}, message: {type: string}, requestId: {type: string, format: uuid}}
+    RevocationSnapshot:
+      type: object
+      required: [country, issuedAt, validUntil, version, revokedTrackIds, signature]
+      additionalProperties: false
+      properties:
+        country: {type: string, pattern: "^[A-Z]{2}$"}
+        issuedAt: {type: string, format: date-time}
+        validUntil: {type: string, format: date-time}
+        version: {type: integer, minimum: 1}
+        revokedTrackIds: {type: array, items: {type: string, format: uuid}}
+        signature: {type: string, format: byte}
+  responses:
+    BadRequest:
+      description: "Некорректные параметры или тело запроса"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Forbidden:
+      description: "Операция запрещена для аккаунта, тарифа или страны"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    RateLimited:
+      description: "Достигнута квота. Retry-After задаёт срок ожидания"
+      headers:
+        Retry-After: {schema: {type: integer, minimum: 0}, description: "Секунды до следующей допустимой попытки"}
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Unavailable:
+      description: "Сервис временно недоступен"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    GatewayTimeout:
+      description: "Истёк срок ответа зависимости"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}

@@ -1,0 +1,137 @@
+openapi: "3.0.3"
+info: {title: discovery, version: "1.0.0", description: "Подсказки, поиск и страницы каталога."}
+security:
+  - {bearerAuth: []}
+paths:
+  "/v1/discovery/suggestions":
+    get:
+      operationId: suggest
+      x-scenarios: [С2]
+      description: "Подсказки с учётом страны, опечаток и транслитерации."
+      parameters:
+        - {name: q, in: query, required: true, schema: {type: string, minLength: 1, maxLength: 256}}
+      responses:
+        "200":
+          description: "Успешный ответ"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/CatalogItem"}, maxItems: 10}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        "504": {$ref: "#/components/responses/GatewayTimeout"}
+  "/v1/discovery/search":
+    get:
+      operationId: search
+      x-scenarios: [С2]
+      description: "Полный поиск по трекам, альбомам, артистам и публичным плейлистам с фильтром доступности."
+      parameters:
+        - {name: q, in: query, required: true, schema: {type: string, minLength: 1, maxLength: 256}}
+        - {name: cursor, in: query, required: false, schema: {type: string, maxLength: 512}}
+        - name: limit
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      responses:
+        "200":
+          description: "Успешный ответ"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/CatalogItem"}, maxItems: 100}
+                  nextCursor: {type: string, maxLength: 512}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        "504": {$ref: "#/components/responses/GatewayTimeout"}
+  "/v1/discovery/catalog/{kind}/{id}":
+    get:
+      operationId: getCatalogPage
+      x-scenarios: [С2]
+      description: "Страница артиста, альбома или трека. Будущий релиз доступен как анонс без воспроизводимых треков. Страница трека включает приблизительный счётчик завершённого суточного среза, если он готов."
+      parameters:
+        - {name: kind, in: path, required: true, schema: {type: string, enum: [artist, album, track]}}
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: cursor, in: query, required: false, schema: {type: string, maxLength: 512}}
+        - name: limit
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      responses:
+        "200":
+          description: "Успешный ответ"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [item, children, canPresave]
+                additionalProperties: false
+                properties:
+                  item: {$ref: "#/components/schemas/CatalogItem"}
+                  children: {type: array, items: {$ref: "#/components/schemas/CatalogItem"}}
+                  canPresave: {type: boolean}
+                  nextCursor: {type: string, maxLength: 512}
+                  plays: {type: integer, minimum: 0, format: int64}
+                  playsAsOf: {type: string, format: date}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        "504": {$ref: "#/components/responses/GatewayTimeout"}
+components:
+  securitySchemes: {bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}}
+  schemas:
+    Error:
+      type: object
+      required: [code, message, requestId]
+      additionalProperties: false
+      properties: {code: {type: string}, message: {type: string}, requestId: {type: string, format: uuid}}
+    CatalogItem:
+      type: object
+      required: [id, kind, title, available]
+      additionalProperties: false
+      properties:
+        id: {type: string, format: uuid}
+        kind: {type: string, enum: [track, album, artist, playlist]}
+        title: {type: string}
+        available: {type: boolean}
+        releaseAt: {type: string, format: date-time}
+  responses:
+    BadRequest:
+      description: "Некорректные параметры или тело запроса"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Unauthorized:
+      description: "Требуется действительная аутентификация"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Forbidden:
+      description: "Операция запрещена для аккаунта, тарифа или страны"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    NotFound:
+      description: "Ресурс не найден"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Unavailable:
+      description: "Сервис временно недоступен"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    GatewayTimeout:
+      description: "Истёк срок ответа зависимости"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}

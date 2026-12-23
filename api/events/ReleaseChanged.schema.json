@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ReleaseChanged",
+  "description": "Ключ Kafka равен releaseId. Версия релиза монотонна. Повтор события с теми же releaseId и version безопасен.",
+  "$comment": "Сценарии: С5. Топик Kafka: release-changes.",
+  "type": "object",
+  "required": [
+    "eventId",
+    "schemaVersion",
+    "producedAt",
+    "releaseId",
+    "version",
+    "action",
+    "countries",
+    "releaseAt",
+    "sourceKeys",
+    "actorId"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "eventId": {"type": "string", "format": "uuid"},
+    "schemaVersion": {"type": "integer", "enum": [1]},
+    "producedAt": {"type": "string", "format": "date-time"},
+    "releaseId": {"type": "string", "format": "uuid"},
+    "version": {"type": "integer", "minimum": 1},
+    "action": {
+      "type": "string",
+      "enum": ["uploaded", "approved", "rejected", "withdrawn", "licenseUpdated"]
+    },
+    "countries": {
+      "type": "array",
+      "items": {"type": "string", "pattern": "^[A-Z]{2}$"},
+      "uniqueItems": true,
+      "minItems": 1,
+      "maxItems": 250
+    },
+    "releaseAt": {"type": "string", "format": "date-time"},
+    "sourceKeys": {
+      "type": "array",
+      "items": {"type": "string"}
+    },
+    "actorId": {"type": "string", "format": "uuid"}
+  }
+}

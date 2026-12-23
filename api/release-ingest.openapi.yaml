@@ -1,0 +1,234 @@
+openapi: "3.0.3"
+info:
+  title: release-ingest
+  version: "1.0.0"
+  description: "Приём метаданных релиза, подтверждение загрузки, модерация и смена прав."
+security:
+  - {bearerAuth: []}
+paths:
+  "/v1/releases":
+    post:
+      operationId: createRelease
+      x-scenarios: [С5]
+      description: "Сохраняет метаданные, резервирует квоту поставщика и возвращает подписанный PUT отдельно для каждого файла. Поставщик вызывает операцию для каждого релиза в пакете."
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: "Идентификатор логической операции. Тот же ключ и те же параметры возвращают сохранённый результат. Изменение параметров при том же ключе возвращает 409."
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/ReleaseSubmission"}}
+      responses:
+        "201":
+          description: Создано
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [releaseId, version, uploadUrls, expiresAt]
+                additionalProperties: false
+                properties:
+                  releaseId: {type: string, format: uuid}
+                  version: {type: integer, minimum: 1}
+                  uploadUrls: {type: array, items: {$ref: "#/components/schemas/UploadTarget"}, minItems: 1}
+                  expiresAt: {type: string, format: date-time}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        "504": {$ref: "#/components/responses/GatewayTimeout"}
+  "/v1/releases/{releaseId}/upload-completion":
+    post:
+      operationId: completeUpload
+      x-scenarios: [С5]
+      description: "Проверяет наличие и контрольную сумму объектов. После записи состояния и outbox возвращает подтверждение, проверка и перекодирование идут асинхронно."
+      parameters:
+        - {name: releaseId, in: path, required: true, schema: {type: string, format: uuid}}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: "Идентификатор логической операции. Тот же ключ и те же параметры возвращают сохранённый результат. Изменение параметров при том же ключе возвращает 409."
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [objects, expectedVersion]
+              additionalProperties: false
+              properties:
+                objects: {type: array, items: {$ref: "#/components/schemas/UploadedObject"}, minItems: 1}
+                expectedVersion: {type: integer, minimum: 1}
+      responses:
+        "202":
+          description: "Принято в обработку"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/ReleaseState"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        "504": {$ref: "#/components/responses/GatewayTimeout"}
+  "/v1/releases/{releaseId}/decisions":
+    post:
+      operationId: moderateRelease
+      x-scenarios: [С5]
+      description: "В зависимости от прав субъекта утверждает или отклоняет релиз, снимает его с публикации либо меняет страны. Для licenseUpdate обязательны countries, для reject и takedown обязателен reason. Решение и запись в outbox фиксируются атомарно."
+      parameters:
+        - {name: releaseId, in: path, required: true, schema: {type: string, format: uuid}}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: "Идентификатор логической операции. Тот же ключ и те же параметры возвращают сохранённый результат. Изменение параметров при том же ключе возвращает 409."
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, expectedVersion]
+              additionalProperties: false
+              properties:
+                action: {type: string, enum: [approve, reject, takedown, licenseUpdate]}
+                expectedVersion: {type: integer, minimum: 1}
+                countries:
+                  type: array
+                  items: {type: string, pattern: "^[A-Z]{2}$"}
+                  uniqueItems: true
+                  minItems: 1
+                  maxItems: 250
+                reason: {type: string, maxLength: 1024}
+      responses:
+        "200":
+          description: "Успешный ответ"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/ReleaseState"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+        "504": {$ref: "#/components/responses/GatewayTimeout"}
+components:
+  securitySchemes: {bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}}
+  schemas:
+    Error:
+      type: object
+      required: [code, message, requestId]
+      additionalProperties: false
+      properties: {code: {type: string}, message: {type: string}, requestId: {type: string, format: uuid}}
+    ReleaseSubmission:
+      type: object
+      required: [title, artistIds, releaseAt, countries, usesAi, tracks, cover]
+      additionalProperties: false
+      properties:
+        title: {type: string, maxLength: 256}
+        artistIds: {type: array, items: {type: string, format: uuid}, minItems: 1}
+        releaseAt: {type: string, format: date-time}
+        countries:
+          type: array
+          items: {type: string, pattern: "^[A-Z]{2}$"}
+          uniqueItems: true
+          minItems: 1
+          maxItems: 250
+        usesAi: {type: boolean}
+        tracks: {type: array, items: {$ref: "#/components/schemas/TrackSubmission"}, minItems: 1, maxItems: 100}
+        cover: {$ref: "#/components/schemas/UploadAsset"}
+    TrackSubmission:
+      type: object
+      required: [clientTrackId, title, isrc, durationMs, explicit, source]
+      additionalProperties: false
+      properties:
+        clientTrackId: {type: string, format: uuid}
+        title: {type: string, maxLength: 256}
+        isrc: {type: string, pattern: "^[A-Z0-9]{12}$"}
+        durationMs: {type: integer, minimum: 1}
+        explicit: {type: boolean}
+        source: {$ref: "#/components/schemas/UploadAsset"}
+    UploadAsset:
+      type: object
+      required: [contentType, byteLength, sha256]
+      additionalProperties: false
+      properties:
+        contentType: {type: string, enum: [audio/flac, audio/wav, image/jpeg, image/png]}
+        byteLength: {type: integer, minimum: 1, format: int64}
+        sha256: {type: string, pattern: "^[A-Fa-f0-9]{64}$"}
+    UploadTarget:
+      type: object
+      required: [objectKey, putUrl, contentType, sha256]
+      additionalProperties: false
+      properties:
+        objectKey: {type: string}
+        putUrl: {type: string, format: uri}
+        contentType: {type: string}
+        sha256: {type: string}
+    UploadedObject:
+      type: object
+      required: [objectKey, sha256]
+      additionalProperties: false
+      properties: {objectKey: {type: string}, sha256: {type: string, pattern: "^[A-Fa-f0-9]{64}$"}}
+    ReleaseState:
+      type: object
+      required: [releaseId, version, state]
+      additionalProperties: false
+      properties:
+        releaseId: {type: string, format: uuid}
+        version: {type: integer, minimum: 1}
+        state:
+          type: string
+          enum: [awaitingUpload, processing, awaitingModeration, approved, published, rejected, withdrawn]
+  responses:
+    BadRequest:
+      description: "Некорректные параметры или тело запроса"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Unauthorized:
+      description: "Требуется действительная аутентификация"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Forbidden:
+      description: "Операция запрещена для аккаунта, тарифа или страны"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    NotFound:
+      description: "Ресурс не найден"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Conflict:
+      description: "Конфликт версии, состояния или ключа идемпотентности"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Unprocessable:
+      description: "Запрос не может быть исполнен в текущих условиях"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    RateLimited:
+      description: "Достигнута квота. Retry-After задаёт срок ожидания"
+      headers:
+        Retry-After: {schema: {type: integer, minimum: 0}, description: "Секунды до следующей допустимой попытки"}
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Unavailable:
+      description: "Сервис временно недоступен"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    GatewayTimeout:
+      description: "Истёк срок ответа зависимости"
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}

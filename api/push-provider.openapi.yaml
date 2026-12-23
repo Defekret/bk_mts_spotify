@@ -1,0 +1,88 @@
+openapi: "3.0.3"
+info:
+  title: push-provider
+  version: "1.0.0"
+  description: "Интерфейс отправки уведомления на зарегистрированное устройство пользователя."
+security:
+  - {bearerAuth: []}
+paths:
+  "/v1/notifications":
+    post:
+      operationId: sendReleaseNotification
+      x-scenarios: [С3, С5]
+      description: "Принимает уведомление из outbox библиотеки. notificationId используется для дедупликации на стороне провайдера или приложения."
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: "Идентификатор логической операции. Тот же ключ и те же параметры возвращают сохранённый результат. Изменение параметров при том же ключе возвращает 409."
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [notificationId, deviceToken, releaseId, language, title, body]
+              additionalProperties: false
+              properties:
+                notificationId: {type: string, format: uuid}
+                deviceToken: {type: string}
+                releaseId: {type: string, format: uuid}
+                language: {type: string}
+                title: {type: string}
+                body: {type: string}
+      responses:
+        "202":
+          description: "Принято в обработку"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [receiptId]
+                additionalProperties: false
+                properties: {receiptId: {type: string}}
+        "400":
+          description: "Некорректные параметры или тело запроса"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "401":
+          description: "Требуется действительная аутентификация"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "403":
+          description: "Операция запрещена для аккаунта, тарифа или страны"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "409":
+          description: "Конфликт версии, состояния или ключа идемпотентности"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "410":
+          description: "Ресурс больше недоступен"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "429":
+          description: "Достигнута квота. Retry-After задаёт срок ожидания"
+          headers:
+            Retry-After:
+              schema: {type: integer, minimum: 0}
+              description: "Секунды до следующей допустимой попытки"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "503":
+          description: "Сервис временно недоступен"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "504":
+          description: "Истёк срок ответа зависимости"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+components:
+  securitySchemes: {bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}}
+  schemas:
+    Error:
+      type: object
+      required: [code, message, requestId]
+      additionalProperties: false
+      properties: {code: {type: string}, message: {type: string}, requestId: {type: string, format: uuid}}

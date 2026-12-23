@@ -1,0 +1,80 @@
+openapi: "3.0.3"
+info:
+  title: stats
+  version: "1.0.0"
+  description: "Чтение агрегированной статистики для артиста или правообладателя."
+security:
+  - {bearerAuth: []}
+paths:
+  "/v1/stats/artists/{artistId}":
+    get:
+      operationId: readArtistStats
+      x-scenarios: [С4]
+      description: "Статистика зачтённых прослушиваний авторизованного артиста или правообладателя за диапазон дней. Результат группируется по треку, стране и дню."
+      parameters:
+        - {name: artistId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: from, in: query, required: true, schema: {type: string, format: date}}
+        - {name: to, in: query, required: true, schema: {type: string, format: date}}
+        - {name: trackId, in: query, required: false, schema: {type: string, format: uuid}}
+        - {name: country, in: query, required: false, schema: {type: string, pattern: "^[A-Z]{2}$"}}
+        - {name: cursor, in: query, required: false, schema: {type: string, maxLength: 512}}
+        - name: limit
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      responses:
+        "200":
+          description: "Успешный ответ"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rows, freshThrough]
+                additionalProperties: false
+                properties:
+                  rows:
+                    type: array
+                    items:
+                      type: object
+                      required: [trackId, country, day, plays]
+                      additionalProperties: false
+                      properties:
+                        trackId: {type: string, format: uuid}
+                        country: {type: string, pattern: "^[A-Z]{2}$"}
+                        day: {type: string, format: date}
+                        plays: {type: integer, minimum: 0, format: int64}
+                    maxItems: 100
+                  freshThrough: {type: string, format: date-time}
+                  nextCursor: {type: string, maxLength: 512}
+        "400":
+          description: "Некорректные параметры или тело запроса"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "401":
+          description: "Требуется действительная аутентификация"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "403":
+          description: "Операция запрещена для аккаунта, тарифа или страны"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "404":
+          description: "Ресурс не найден"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "503":
+          description: "Сервис временно недоступен"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "504":
+          description: "Истёк срок ответа зависимости"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+components:
+  securitySchemes: {bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}}
+  schemas:
+    Error:
+      type: object
+      required: [code, message, requestId]
+      additionalProperties: false
+      properties: {code: {type: string}, message: {type: string}, requestId: {type: string, format: uuid}}

@@ -1,0 +1,94 @@
+openapi: "3.0.3"
+info: {title: event-ingest, version: "1.0.0", description: "Приём пачек событий воспроизведения."}
+security:
+  - {bearerAuth: []}
+paths:
+  "/v1/listening/batches":
+    post:
+      operationId: submitListeningBatch
+      x-scenarios: [С4]
+      description: "Подтверждает запись пачки только после подтверждения Kafka. Повтор с теми же идентификаторами может оставить вторую запись в журнале, но события и зачтённые прослушивания дедуплицируются. Сервер проверяет подпись listeningProof, соответствие аккаунта, трека и устройства. Для online проверяется playbackId, для offline проверяется срок лицензии на момент события и приём не позднее 30 дней после события. Исторические страна и тариф берутся из подтверждения."
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/ListeningBatch"}}
+      responses:
+        "202":
+          description: "Принято в обработку"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [batchId, acceptedCount]
+                additionalProperties: false
+                properties:
+                  batchId: {type: string, format: uuid}
+                  acceptedCount: {type: integer, minimum: 1, maximum: 100}
+        "400":
+          description: "Некорректные параметры или тело запроса"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "401":
+          description: "Требуется действительная аутентификация"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "403":
+          description: "Операция запрещена для аккаунта, тарифа или страны"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "413":
+          description: "Размер запроса превышает лимит"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "422":
+          description: "Запрос не может быть исполнен в текущих условиях"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "429":
+          description: "Достигнута квота. Retry-After задаёт срок ожидания"
+          headers:
+            Retry-After:
+              schema: {type: integer, minimum: 0}
+              description: "Секунды до следующей допустимой попытки"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "503":
+          description: "Сервис временно недоступен"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "504":
+          description: "Истёк срок ответа зависимости"
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+components:
+  securitySchemes: {bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}}
+  schemas:
+    Error:
+      type: object
+      required: [code, message, requestId]
+      additionalProperties: false
+      properties: {code: {type: string}, message: {type: string}, requestId: {type: string, format: uuid}}
+    ListeningEvent:
+      type: object
+      required: [eventId, playbackId, trackId, deviceId, kind, occurredAt, playedMs, offline, listeningProof]
+      additionalProperties: false
+      properties:
+        eventId: {type: string, format: uuid}
+        playbackId: {type: string, format: uuid}
+        trackId: {type: string, format: uuid}
+        deviceId: {type: string, format: uuid}
+        kind: {type: string, enum: [start, end]}
+        occurredAt: {type: string, format: date-time}
+        playedMs: {type: integer, minimum: 0}
+        offline: {type: boolean}
+        listeningProof:
+          type: string
+          format: byte
+          description: "Подписанное подтверждение из разрешения воспроизведения. При повторе события неизменно."
+    ListeningBatch:
+      type: object
+      required: [batchId, events]
+      additionalProperties: false
+      properties:
+        batchId: {type: string, format: uuid}
+        events: {type: array, items: {$ref: "#/components/schemas/ListeningEvent"}, minItems: 1, maxItems: 100}
